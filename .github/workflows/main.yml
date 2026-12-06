@@ -1,0 +1,59 @@
+name: Windows-RDP
+
+on: 
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 360
+
+    steps:
+    - name: Enable RDP & Create User
+      shell: cmd
+      run: |
+        reg add "HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Terminal Server" /v fDenyTSConnections /t REG_DWORD /d 0 /f
+        netsh advfirewall firewall set rule group="remote desktop" new enable=Yes
+        net user administrator 5718073699
+        net localgroup administrators administrator /add
+        net localgroup "Remote Desktop Users" administrator /add
+
+    - name: Create Tunnel (Ngrok)
+      shell: powershell
+      run: |
+        Invoke-WebRequest -Uri "https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-windows-amd64.zip" -OutFile "ngrok.zip"
+        Expand-Archive -Path "ngrok.zip" -DestinationPath "." -Force
+        
+        # إضافة التوكن (تأكد من إضافته في إعدادات المستودع)
+        .\ngrok.exe config add-authtoken ${{ secrets.NGROK_AUTH_TOKEN }}
+        
+        Write-Host "========================================"
+        Write-Host "RDP INFO:"
+        Write-Host "Username: administrator"
+        Write-Host "Password: 5718073699"
+        Write-Host "========================================"
+        Write-Host "ابحث عن رابط مثل tcp://0.tcp.ngrok.io:XXXXX في السجلات أدناه:"
+        
+        # تشغيل النفق في الخلفية
+        Start-Process -NoNewWindow -FilePath ".\ngrok.exe" -ArgumentList "tcp 3389"
+
+    - name: Keep Alive & Show Ngrok Link
+      shell: powershell
+      run: |
+        $timeout = 360
+        for ($i = 0; $i -lt $timeout; $i++) {
+          # محاولة جلب رابط Ngrok من واجهة API الخاصة به
+          try {
+            $response = Invoke-RestMethod -Uri "http://127.0.0.1:4040/api/tunnels" -ErrorAction SilentlyContinue
+            if ($response.tunnels.public_url) {
+              Write-Host "========================================" -ForegroundColor Green
+              Write-Host "YOUR RDP LINK IS READY:" -ForegroundColor Green
+              Write-Host $response.tunnels.public_url -ForegroundColor Cyan
+              Write-Host "========================================" -ForegroundColor Green
+            }
+          } catch {
+            # في حال لم يجهز الرابط بعد
+          }
+          Write-Host "Session active: $i minutes"
+          Start-Sleep -Seconds 60
+        }
